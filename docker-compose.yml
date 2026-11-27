@@ -1,0 +1,160 @@
+# Starts the demo shop with one command:  docker compose up -d --build --wait
+# Secrets come from the .env file next to this one (copy .env.example).
+
+name: touchgrass
+
+# Reused below. Without a size limit, container logs can fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Reused below. `on-failure` restarts a crashed container, but does not start
+# everything again by itself after Docker or the laptop restarts.
+x-service: &service
+  restart: on-failure
+  logging: *logging
+
+# Reused by the Python services. Each check starts a new Python process, so check
+# often only while starting up.
+x-python-check: &python-check
+  interval: 15s
+  timeout: 3s
+  retries: 3
+  start_period: 30s
+  start_interval: 2s
+
+services:
+  # ---- The shop's dependencies -------------------------------------------
+
+  postgres:
+    <<: *service
+    image: postgres:15
+    environment:
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: orders
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # -h forces a network check; during first-time setup only a local socket answers.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "orders", "-d", "orders"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    # A pure cache: nothing saved to disk, old entries dropped when it is full.
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 32mb
+      - --maxmemory-policy
+      - allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 64m
+
+  payments:
+    <<: *service
+    image: touchgrass-demo:dev
+    # Built by the `orders` service below; never downloaded.
+    pull_policy: never
+    command:
+      - uvicorn
+      - payment_provider.main:create_app
+      - --factory
+      - --host=0.0.0.0
+      - --port=8001
+      - --no-access-log
+    environment:
+      PAYMENT_API_KEY: ${PAYMENT_API_KEY:?set PAYMENT_API_KEY in .env}
+    ports:
+      # Only this laptop can reach it, to change which API key is accepted.
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      <<: *python-check
+      # Replaces the image's check, which asks port 8000.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"
+    mem_limit: 128m
+
+  # ---- The fault switch --------------------------------------------------
+
+  toxiproxy:
+    <<: *service
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./infra/toxiproxy:/config:ro
+    networks:
+      default:
+        # The shop connects to these names, so all its traffic passes through here.
+        aliases: [orders-db, orders-cache, payment-gateway]
+    ports:
+      - "127.0.0.1:8474:8474"
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 64m
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      payments: { condition: service_healthy }
+
+  # ---- The shop and its customers ----------------------------------------
+
+  orders:
+    <<: *service
+    image: touchgrass-demo:dev
+    build:
+      context: ./demo_service
+      args:
+        APP_VERSION: ${APP_VERSION:-1.0.0}
+    environment:
+      # The password goes into a URL, so it must not contain @ : / ? # or %.
+      DATABASE_URL: postgresql+asyncpg://orders:${POSTGRES_PASSWORD}@orders-db:5432/orders
+      REDIS_URL: redis://orders-cache:6379/0
+      PAYMENT_URL: http://payment-gateway:8001
+      PAYMENT_API_KEY: ${PAYMENT_API_KEY}
+    ports:
+      - "127.0.0.1:8000:8000"
+    # The check command comes from the Dockerfile; only the timing is changed.
+    healthcheck: *python-check
+    mem_limit: 256m
+    depends_on:
+      toxiproxy: { condition: service_healthy }
+
+  load-generator:
+    <<: *service
+    image: touchgrass-demo:dev
+    pull_policy: never
+    command: ["python", "-m", "load_generator.main"]
+    environment:
+      LOAD_TARGET_URL: http://orders:8000
+      LOAD_REQUESTS_PER_SECOND: ${LOAD_REQUESTS_PER_SECOND:-5}
+    healthcheck:
+      # It serves nothing, so there is nothing to check.
+      disable: true
+    mem_limit: 96m
+    depends_on:
+      orders: { condition: service_healthy }
+
+volumes:
+  postgres-data:

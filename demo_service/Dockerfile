@@ -29,8 +29,10 @@ RUN useradd --system --uid 10001 --no-create-home app
 
 COPY --from=builder /app/.venv ./.venv
 COPY app ./app
-# The same image also runs the stand-in payment provider, with a different command.
+# The same image also runs the stand-in payment provider and the load generator,
+# each with a different command.
 COPY payment_provider ./payment_provider
+COPY load_generator ./load_generator
 
 # Set at build time, so every image knows which version it is.
 ARG APP_VERSION=dev
