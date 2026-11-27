@@ -234,8 +234,43 @@ services:
     depends_on:
       loki: { condition: service_healthy }
 
+  grafana:
+    <<: *service
+    image: grafana/grafana:13.3.2
+    # Started only when asked for, to save memory:  docker compose up -d grafana
+    # To remove it too, use:  docker compose --profile dashboards down
+    profiles: [dashboards]
+    environment:
+      # The password for the user `admin`. It is applied on the first start only.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # No usage statistics, update checks, news feed or extra plugin downloads.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GOMEMLIMIT: 300MiB
+    volumes:
+      - ./infra/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      # Its web page: http://localhost:3000
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+      start_interval: 5s
+    mem_limit: 384m
+    depends_on:
+      prometheus: { condition: service_healthy }
+      loki: { condition: service_healthy }
+
 volumes:
   postgres-data:
   prometheus-data:
   loki-data:
   alloy-data:
+  grafana-data:
