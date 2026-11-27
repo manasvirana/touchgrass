@@ -1,0 +1,3 @@
+# Store and check out every text file with Linux line endings (LF), also on Windows.
+# Files copied into Linux containers must not contain Windows line endings.
+* text=auto eol=lf

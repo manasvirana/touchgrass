@@ -1,0 +1,8 @@
+# Never send these into the image build.
+.venv/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.ruff_cache/
+.env
+.env.*
