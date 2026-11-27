@@ -1,0 +1,13 @@
+# Tells Grafana to load every dashboard file in /etc/grafana/dashboards.
+apiVersion: 1
+
+providers:
+  - name: touchgrass
+    orgId: 1
+    type: file
+    # The files are the source of truth, so changes are made there, not in the browser.
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

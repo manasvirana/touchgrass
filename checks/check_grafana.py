@@ -102,7 +102,7 @@ def start_copy() -> None:
     config = json.loads(compose("--profile dashboards config --format json"))
     service = config["services"]["grafana"]
     environment = service["environment"] | {"GF_SECURITY_ADMIN_PASSWORD": PASSWORD}
-    command = ["run", "-d", "--rm", "--name", COPY_NAME, "--memory", "384m"]
+    command = ["run", "-d", "--rm", "--name", COPY_NAME, "--memory", str(service["mem_limit"])]
     command += ["--network", config["networks"]["default"]["name"]]
     command += ["-p", "127.0.0.1:3001:3000"]
     for key, value in environment.items():
@@ -207,6 +207,26 @@ def check_copy() -> None:
         passed("the graph and both logs show the failure")
     finally:
         compose("start redis")
+
+    # Checked after the outage, so that even the error panels have something to show.
+    check_dashboard(since_ms=broke_at - 5 * 60 * 1000)
+
+
+def check_dashboard(since_ms: int) -> None:
+    title("7. Does the dashboard load, and does every panel have data?")
+    board = grafana("/api/dashboards/uid/touchgrass-shop")["dashboard"]
+    empty = []
+    for panel in board["panels"]:
+        found = [
+            rows(run_query(panel["datasource"]["uid"], target["expr"], since_ms))
+            for target in panel["targets"]
+        ]
+        print(f"      {panel['title']}: {sum(found)} points or lines")
+        if not all(found):
+            empty.append(panel["title"])
+    if empty:
+        failed(f"panels without data: {', '.join(empty)}")
+    passed(f"all {len(board['panels'])} panels have data")
 
 
 def main() -> None:

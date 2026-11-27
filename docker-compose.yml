@@ -249,9 +249,12 @@ services:
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
-      GOMEMLIMIT: 300MiB
+      GOMEMLIMIT: 400MiB
     volumes:
       - ./infra/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      # Where to look for dashboards, and the dashboards themselves.
+      - ./infra/grafana/dashboard-provider:/etc/grafana/provisioning/dashboards:ro
+      - ./infra/grafana/dashboards:/etc/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     ports:
       # Its web page: http://localhost:3000
@@ -263,7 +266,7 @@ services:
       retries: 3
       start_period: 90s
       start_interval: 5s
-    mem_limit: 384m
+    mem_limit: 512m
     depends_on:
       prometheus: { condition: service_healthy }
       loki: { condition: service_healthy }
