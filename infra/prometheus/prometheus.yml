@@ -1,0 +1,24 @@
+# What Prometheus collects, how often, and how long it keeps it.
+
+global:
+  # How often it reads the shop's numbers.
+  scrape_interval: 5s
+  # How often it evaluates rules. Alert rules are added in a later step.
+  evaluation_interval: 5s
+
+storage:
+  tsdb:
+    retention:
+      # Past incidents must stay readable so they can be investigated again.
+      time: 30d
+      # A ceiling, so the data can never fill the disk.
+      size: 1GB
+
+scrape_configs:
+  # The shop is read directly, not through Toxiproxy, so its numbers keep
+  # arriving while its dependencies are being broken.
+  - job_name: orders
+    static_configs:
+      - targets: ["orders:8000"]
+        labels:
+          service: orders
