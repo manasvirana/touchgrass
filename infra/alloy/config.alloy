@@ -1,0 +1,62 @@
+// Alloy, the log courier: picks up the shop's container logs and sends them to Loki.
+
+// 1. Find this project's containers. Other projects on this machine are ignored.
+discovery.docker "project" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=touchgrass"]
+  }
+}
+
+// 2. Keep only the logs an on-call engineer would really have. The payment
+//    provider stands in for another company, and the load generator and
+//    Toxiproxy are test tools whose logs could give away how a failure was made.
+discovery.relabel "shop" {
+  targets = discovery.docker.project.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "orders|postgres|redis"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+// 3. Read their logs.
+loki.source.docker "shop" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.shop.output
+  forward_to = [loki.process.shop.receiver]
+}
+
+// 4. The shop writes JSON lines: copy the level into a label, so errors are quick
+//    to find. Labels are only for values with a few possibilities, never for IDs.
+loki.process "shop" {
+  forward_to = [loki.write.default.receiver]
+
+  stage.match {
+    selector = "{service=\"orders\"}"
+
+    stage.json {
+      expressions = { level = "level" }
+    }
+
+    stage.labels {
+      values = { level = "" }
+    }
+  }
+}
+
+// 5. Send everything to Loki.
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

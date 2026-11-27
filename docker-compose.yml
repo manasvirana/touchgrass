@@ -174,6 +174,68 @@ services:
       retries: 20
     mem_limit: 256m
 
+  loki:
+    <<: *service
+    image: grafana/loki:3.7.10
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    environment:
+      # Makes Loki free memory before it reaches the container's limit.
+      GOMEMLIMIT: 200MiB
+    volumes:
+      - ./infra/loki:/etc/loki:ro
+      - loki-data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    healthcheck:
+      # The image has no shell or wget, so Loki checks itself.
+      test: ["CMD", "/usr/bin/loki", "-health"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 90s
+      start_interval: 5s
+    mem_limit: 256m
+
+  alloy:
+    <<: *service
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      # Needed for its web page: http://localhost:12345
+      - --server.http.listen-addr=0.0.0.0:12345
+      # Do not send usage statistics to Grafana.
+      - --disable-reporting
+    environment:
+      GOMEMLIMIT: 200MiB
+    volumes:
+      - ./infra/alloy:/etc/alloy:ro
+      # Remembers how far it has read, so a restart does not start over.
+      - alloy-data:/var/lib/alloy/data
+      # Lets Alloy ask Docker for container logs. Access to this socket gives wide
+      # control over Docker, even mounted read-only: acceptable only locally.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:12345:12345"
+    healthcheck:
+      # The image does not install curl or wget, so bash sends the request itself.
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/127.0.0.1/12345; printf 'GET /-/ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    mem_limit: 256m
+    depends_on:
+      loki: { condition: service_healthy }
+
 volumes:
   postgres-data:
   prometheus-data:
+  loki-data:
+  alloy-data:
